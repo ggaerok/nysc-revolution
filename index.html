@@ -90,7 +90,9 @@
   #tools{position:absolute;top:0;right:944px;width:296px;height:165px;background:#fff;border-radius:26px;padding:12px 14px;display:none;grid-template-columns:1fr 1fr;grid-template-rows:repeat(3,1fr);gap:8px;box-shadow:inset 0 0 0 3px #e0dcf8,0 10px 26px rgba(110,100,200,.2)}
   #stage.tools-on #tools{display:grid}
   #tools .btn{font-size:21px;border-radius:12px;padding:0 4px;white-space:nowrap}
-  #tools #bManual{grid-column:1 / span 2}
+  #tools #bManual,#tools #bLimit{font-size:19px}
+  #bLimit{background:#ffe0a3;color:#7a4a00}
+  #bLimit.off{background:#ffc247;color:#4a2b00;box-shadow:inset 0 0 0 4px #d98a00,0 4px 0 rgba(75,90,140,.2)}
   #swToggle{flex:none;width:34px;border:0;border-radius:14px;background:#ece8ff;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:inset 0 0 0 3px #d9d3f7}
   #swToggle:hover{background:#e2dcff}
   #swToggle i{display:block;width:0;height:0;border-top:12px solid transparent;border-bottom:12px solid transparent;border-right:15px solid #7a63d9}
@@ -128,6 +130,12 @@
   .unit.sel .rec,.unit.sel .pt,.unit.sel .pname{background:#fff2a8}
   .unit.sel .rec{box-shadow:inset 0 0 0 var(--selw,8px) #ff5a5f}
   .rec.best{color:#0b5fb0}
+  .mgrp{display:flex;align-items:center;justify-content:center;width:100%;height:100%;font-weight:800;color:var(--ink)}
+  .mgrp b{padding:0 .05em}
+  .rec .mgrp input.mf{height:86%;width:1.15em;flex:none;border-radius:.2em;background:rgba(255,255,255,.9);box-shadow:inset 0 0 0 2px #d9a066;padding:0}
+  .rec .mgrp input.mf[data-f="s"],.rec .mgrp input.mf[data-f="c"]{width:1.7em}
+  .rec .mgrp input.mf:focus{box-shadow:inset 0 0 0 3px #ff8a1f;background:#fff}
+  .rec .mgrp input.mf::placeholder{color:#c9b9a3;font-weight:600}
   .rec input{width:100%;height:100%;border:0;background:transparent;text-align:center;font-size:var(--recfs,70px);font-weight:800;font-family:inherit;color:var(--ink);outline:0;user-select:text}
   /* 전체기록 방식: 팀×종목 칸을 참가자 수만큼 나눔 */
   .rwrap{display:grid;grid-template-columns:minmax(0,1fr) var(--ptw,92px);grid-template-rows:minmax(0,1fr);gap:6px;background:var(--line);min-width:0;min-height:0}
@@ -318,6 +326,7 @@
         <button class="btn" id="bHome">처음으로</button>
         <button class="btn" id="bUndo" disabled>되돌리기</button>
         <button class="btn" id="bManual">수기입력</button>
+        <button class="btn" id="bLimit">60초 제한 해제</button>
       </div>
       <div id="sw">
         <button id="swToggle" type="button" title="보조 버튼 · 참가자 추가 버튼 보기/숨기기" aria-label="보조 버튼 보기/숨기기" aria-expanded="false"><i></i></button>
@@ -398,7 +407,7 @@ function show(id){document.querySelectorAll('.screen').forEach(s=>s.classList.to
 function startBoard(){
   data=EVENTS.map((_,e)=>teams.map((_,t)=>mode!=='best'?players[e][t].map(newEntry):[newEntry()]));
   sel=null;undoStack=[];lastMeasure=null;runCell=null;bUndo.disabled=true;
-  resetSW();setTools(false);setManual(false);
+  resetSW();setTools(false);setLimit(true);setManual(false);
   document.getElementById('modeTxt').textContent=mode==='all'?'전체기록 방식':mode==='rank'?'전체기록+순위':'최고점 방식';
   buildBoard();
   show('boardScreen');
@@ -683,6 +692,10 @@ function tick(){
     cancelAnimationFrame(raf);elapsed=SUCCESS_MS;running=false;showTime();swTime.classList.remove('run');setToggle();
     measureOnly=false;runCell=null;hint('10초 성공!');fireworks();return;
   }
+  if(limit60&&!measureOnly&&runCell&&runCell.e===LONG_EV&&elapsed>=LIMIT_MS){   // 카우보이오래 60초 도달: 60.00에서 정지 + 기록 + 폭죽
+    cancelAnimationFrame(raf);elapsed=LIMIT_MS;running=false;
+    finishMeasure();hint('60초 성공!');fireworks();return;
+  }
   if(elapsed>=MAX_MS){            // 10분 초과: 0:00.00으로 돌아가며 정지 (기록하지 않음)
     resetSW();hint('10분을 넘어 스톱워치가 멈췄습니다. 기록되지 않았습니다.');return;
   }
@@ -701,16 +714,30 @@ bToggle.onclick=()=>{
     elapsed=0;t0=performance.now();running=true;swTime.classList.add('run');setToggle();tick();
   }else{
     cancelAnimationFrame(raf);elapsed=performance.now()-t0;running=false;
-    showTime();swTime.classList.remove('run');setToggle();
-    if(measureOnly){measureOnly=false;runCell=null;return}   // 측정만 하고 기록칸은 건드리지 않음
-    const rc=runCell||sel;
-    const d=data[rc.e][rc.t][rc.k];
-    lastMeasure={e:rc.e,t:rc.t,k:rc.k,rec:d.rec,fail:d.fail};   // 이 측정 직전의 기록 보관
-    mutate(()=>{ if(accepts(d,elapsed))putRec(d,Math.round(elapsed)) });
-    sel={e:rc.e,t:rc.t,k:rc.k};
-    render();
+    finishMeasure();
   }
 };
+/* 정지 처리: 측정만 하는 종목은 기록하지 않고, 그 외에는 선택한 칸에 기록 */
+function finishMeasure(){
+  showTime();swTime.classList.remove('run');setToggle();
+  if(measureOnly){measureOnly=false;runCell=null;return}   // 측정만 하고 기록칸은 건드리지 않음
+  const rc=runCell||sel;
+  const d=data[rc.e][rc.t][rc.k];
+  lastMeasure={e:rc.e,t:rc.t,k:rc.k,rec:d.rec,fail:d.fail};   // 이 측정 직전의 기록 보관
+  mutate(()=>{ if(accepts(d,elapsed))putRec(d,Math.round(elapsed)) });
+  sel={e:rc.e,t:rc.t,k:rc.k};
+  render();
+}
+/* 60초 제한(기본 적용): '카우보이오래' 측정이 60.00초에서 자동 정지·기록되고 폭죽이 터짐 */
+const LIMIT_MS=60000,LONG_EV=EVENTS.findIndex(ev=>ev.name.join('')==='카우보이오래');
+let limit60=true;      // 기본값: 60초 제한 적용 (버튼으로 해제)
+const bLimit=document.getElementById('bLimit');
+function setLimit(on){limit60=on;bLimit.classList.toggle('off',!on);bLimit.textContent=on?'60초 제한 해제':'60초 제한 적용'}
+bLimit.onclick=()=>{
+  setLimit(!limit60);
+  hint(limit60?'60초 제한 적용: 카우보이오래 측정이 60.00초에서 멈춥니다.':'60초 제한을 해제했습니다.');
+};
+setLimit(true);
 /* ---------- 수기입력 ---------- */
 const bManual=document.getElementById('bManual');
 function setManual(on){
@@ -723,35 +750,52 @@ bManual.onclick=()=>{
   setManual(!manualMode);
   hint(manualMode?'수기입력 ON: 시간 칸을 클릭해 숫자를 입력하고 Enter':'수기입력을 껐습니다.');
 };
-function fmtDigits(d){const p=d.padStart(5,'0');return (+p[0])+':'+p.slice(1,3)+'.'+p.slice(3)}
 function openManual(unit,e,t,k){
   const rec=unit.querySelector('.rec');
-  if(!rec||rec.querySelector('input'))return;
+  if(!rec||rec.querySelector('.mgrp'))return;
   const orig=rec.innerHTML;
-  rec.innerHTML='<input class="mi" inputmode="numeric" autocomplete="off">';
-  const inp=rec.firstChild;
-  let digits='';
-  const show=()=>{inp.value=fmtDigits(digits);inp.setSelectionRange(inp.value.length,inp.value.length)};
-  show();inp.focus();
-  hint('숫자만 입력하면 분:초.센티초로 채워집니다. Enter=기록, Esc=취소');
+  // 분 / 초 / 1/100초 칸이 따로 있어 칸마다 직접 입력 (분 1자리, 초 2자리, 1/100초 2자리)
+  rec.innerHTML='<span class="mgrp"><input class="mf" data-f="m" maxlength="1" placeholder="0" inputmode="numeric" autocomplete="off" aria-label="분"><b>:</b><input class="mf" data-f="s" maxlength="2" placeholder="00" inputmode="numeric" autocomplete="off" aria-label="초"><b>.</b><input class="mf" data-f="c" maxlength="2" placeholder="00" inputmode="numeric" autocomplete="off" aria-label="1/100초"></span>';
+  const grp=rec.firstChild,fs=[...grp.querySelectorAll('input')];
+  const LEN={m:1,s:2,c:2};
   let done=false;
   const close=()=>{if(done)return;done=true;rec.innerHTML=orig};
-  inp.oninput=()=>{digits=inp.value.replace(/\D/g,'').replace(/^0+/,'').slice(-5);show()};
-  inp.onkeydown=ev=>{
-    if(ev.key==='Escape'){close();return}
-    if(ev.key!=='Enter')return;
-    const p=digits.padStart(5,'0');
-    const m=+p[0],sec=+p.slice(1,3),cs=+p.slice(3);
-    if(sec>=60){hint('초는 59 이하로 입력하세요.');return}
+  hint('분·초·1/100초 칸마다 입력합니다. Enter 또는 마지막 칸에서 Tab=기록(이전 기록은 지우고 덮어씀), Esc=취소, Tab/←→=칸 이동');
+  const commit=()=>{
+    const v=f=>fs.find(x=>x.dataset.f===f).value;
+    const m=+(v('m')||0),sec=+(v('s')||0),cs=+((v('c')||'0').padEnd(2,'0'));   // 1/100초는 소수점 아래 숫자('5' → .50)
+    if(sec>=60){hint('초는 59 이하로 입력하세요.');fs[1].focus();fs[1].select();return}
     const ms=(m*60+sec)*1000+cs*10;
     if(ms<=0){hint('0보다 큰 시간을 입력하세요.');return}
     done=true;
     const d=data[e][t][k];
-    lastMeasure={e,t,k,rec:d.rec,fail:d.fail};
-    mutate(()=>{ if(accepts(d,ms))putRec(d,ms) });
+    lastMeasure=null;
+    // 수기입력은 가장 강력한 명령: 최고점 비교·가리기 보류·실패 표시와 상관없이 이전 기록을 지우고 이 값으로 덮어씀
+    mutate(()=>{d.rec=ms;d.fail=false;d.pend=null});
     render();
   };
-  inp.onblur=close;
+  fs.forEach((f,i)=>{
+    f.onfocus=()=>f.select();
+    f.onmouseup=ev=>ev.preventDefault();
+    f.oninput=()=>{
+      f.value=f.value.replace(/\D/g,'').slice(0,LEN[f.dataset.f]);
+      if(f.value.length>=LEN[f.dataset.f]&&fs[i+1]){fs[i+1].focus()}
+    };
+    f.onkeydown=ev=>{
+      if(ev.key==='Escape'){close();return}
+      if(ev.key==='Enter'){ev.preventDefault();commit();return}
+      if(ev.key==='Tab'&&!ev.shiftKey&&!fs[i+1]){      // 마지막 칸에서 Tab: 입력값을 그대로 기록 (비어 있으면 취소)
+        if(fs.every(x=>!x.value)){close();return}
+        ev.preventDefault();commit();return;
+      }
+      if(ev.key===':'||ev.key==='.'||ev.key===','){ev.preventDefault();if(fs[i+1])fs[i+1].focus();return}
+      if(ev.key==='ArrowLeft'&&fs[i-1]&&f.selectionStart===0){ev.preventDefault();fs[i-1].focus();return}
+      if(ev.key==='ArrowRight'&&fs[i+1]&&f.selectionEnd===f.value.length){ev.preventDefault();fs[i+1].focus();return}
+      if(ev.key==='Backspace'&&!f.value&&fs[i-1]){ev.preventDefault();fs[i-1].focus()}
+    };
+    f.onblur=()=>setTimeout(()=>{if(!done&&!grp.contains(document.activeElement))close()},0);
+  });
+  fs[0].focus();
 }
 function applyPending(){data.forEach(ev=>ev.forEach(t=>t.forEach(d=>{if(d.pend!=null){d.rec=d.pend;d.fail=false}d.pend=null})))}
 function unhideIfOff(){if(!hideMode)data.forEach(ev=>ev.forEach(t=>t.forEach(d=>{d.pend=null})))}
@@ -837,7 +881,7 @@ cfm.onclick=ev=>{if(ev.target===cfm)closeCfm()};
 document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&cfm.classList.contains('on'))closeCfm()});
 document.getElementById('cfmOk').onclick=()=>{
   closeCfm();
-  resetSW();hideMode=false;setHideBtn();showTime();setTools(false);setManual(false);sel=null;teams=[];players=[];data=[];undoStack=[];lastMeasure=null;runCell=null;nameDraft={};bUndo.disabled=true;board.innerHTML='';
+  resetSW();hideMode=false;setHideBtn();showTime();setTools(false);setLimit(true);setManual(false);sel=null;teams=[];players=[];data=[];undoStack=[];lastMeasure=null;runCell=null;nameDraft={};bUndo.disabled=true;board.innerHTML='';
   inputs.forEach(i=>i.value='');msg.textContent='';
   show('setup');
 };
